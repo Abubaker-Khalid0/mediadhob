@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 # ─── Project metadata ─────────────────────────────────────────────────────────
 [project]
 name        = "mediadhob"
-version     = "0.2.0"
-description = "Advanced Media Downloader for Instagram & YouTube — TUI tool"
+version     = "0.3.0"
+description = "Advanced Media Downloader for Instagram, YouTube & Dailymotion — TUI tool"
 readme      = "README.md"
 license     = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -15,7 +15,7 @@ requires-python = ">=3.11"
 
 # ─── Runtime dependencies ─────────────────────────────────────────────────────
 dependencies = [
-    "yt-dlp>=2025.1.1",
+    "yt-dlp[curl-cffi]>=2026.12.12",
     "rich>=14.2.0",
     "textual>=3.0.0",
     "instagrapi>=2.4.0",

@@ -1,0 +1,14 @@
+.venv/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.env
+.env.local
+.env.production
+cookies*
+ig_session*.json
+*.log
+downloaded_media/
+.kiro/

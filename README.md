@@ -1,12 +1,14 @@
 # MEDIADHOB
 
-A terminal media downloader for YouTube and Instagram, with a Textual interface
+A terminal media downloader for YouTube, Instagram, and Dailymotion, with a Textual interface
 and a classic Rich interface. Python 3.11 or newer is required.
 
 ## Features
 
 - Download YouTube videos, audio, or video without audio.
 - Download Instagram videos using your own login session.
+- Download Dailymotion videos, audio, or video without audio, using Chrome
+  impersonation so the provider CDN accepts the request.
 - Browse download history in the terminal interface.
 - Use the classic interface for batch URLs, timestamp trimming, thumbnails,
   ClipForge, changing the save directory, and subtitles.
@@ -85,9 +87,14 @@ mediadhob-classic --save-dir "path/to/downloads"
 python -m mediadhob --help
 ```
 
-In the Textual interface, paste a URL and press Enter. Use `r` for Instagram
-session setup and `?` for keyboard shortcuts. Use `mediadhob-classic` for the
-full numbered menu, including batch downloads, ClipForge, and captions.
+In the Textual interface, paste a YouTube, Instagram, or Dailymotion URL and
+press Enter. Use `r` for Instagram session setup and `?` for keyboard shortcuts.
+Use `mediadhob-classic` for the full numbered menu, including Dailymotion
+downloads, batch downloads, ClipForge, and captions.
+
+Dailymotion links such as `https://www.dailymotion.com/video/xalfjry` and
+`https://dai.ly/xalfjry` are supported. The classic interface also accepts a
+bare Dailymotion video ID.
 
 If a terminal cannot render the Textual interface, use the classic interface.
 Windows Terminal is suitable for the Unicode interface.
@@ -156,8 +163,11 @@ for contribution guidance. Download compatibility also depends on upstream
 services; update the installed downloader when needed:
 
 ```bash
-python -m pip install --upgrade yt-dlp
+python -m pip install --upgrade "yt-dlp[curl-cffi]"
 ```
+
+Dailymotion downloads need `curl-cffi` so yt-dlp can impersonate a browser.
+The package installs that extra automatically.
 
 ## License
 

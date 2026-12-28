@@ -30,6 +30,7 @@ from rich.progress import (
 import yt_dlp
 from mediadhob.instagram_auth import InstagramAuth
 from mediadhob.captions import CaptionEngine
+from mediadhob.dailymotion import detect_platform, download as download_dailymotion_video
 import argparse
 from dotenv import set_key
 from mediadhob.config import configure_runtime, env_file, write_private_text
@@ -227,7 +228,7 @@ BANNER_ART = r"""
   ██║ ╚═╝ ██║███████╗██████╔╝██║██║  ██║██████╔╝██║  ██║╚██████╔╝██████╔╝
   ╚═╝     ╚═╝╚══════╝╚═════╝ ╚═╝╚═╝  ╚═╝╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═════╝"""
 
-TAGLINE = "professional media toolkit  ·  instagram & youtube"
+TAGLINE = "professional media toolkit  ·  instagram, youtube & dailymotion"
 
 
 def render_banner(ui: UIHelper):
@@ -250,7 +251,7 @@ def render_statusbar(ui: UIHelper, save_dir: str, files_count: int):
     brand = Text()
     brand.append(f" {I.STAR} ", style=f"bold {T.BLUE}")
     brand.append("MEDIADHOB", style=f"bold {T.FG}")
-    brand.append("  v0.2.0", style=T.MUTED)
+    brand.append("  v0.3.0", style=T.MUTED)
 
     loc = Text()
     loc.append(f"{I.FOLDER} ", style=T.VIOLET)
@@ -292,6 +293,7 @@ def render_menu(ui: UIHelper):
             ("3", I.YOUTUBE,  "YouTube segment",    "trim by timestamps"),
             ("4", I.BATCH,    "Batch download",     "urls from a file"),
             ("8", I.THUMB,    "YouTube thumbnail",  "maxres + fallback"),
+            ("9", I.DOWNLOAD, "Dailymotion video",  "chrome impersonation"),
         ]),
         ("studio", T.VIOLET, [
             ("7", I.FORGE,    "ClipForge",          "cut + subtitle extract"),
@@ -704,6 +706,29 @@ class MediaDownloader:
             logging.error(f"instagram download error: {e}")
             return {"status": "failed", "error": str(e)}
 
+    # ── Dailymotion download ──────────────────────────────────────────────────
+
+    def download_dailymotion(self, video_url: str, download_type="video+audio"):
+        try:
+            with self.ui.status(f"downloading dailymotion [{download_type}] …", "earth"):
+                info = download_dailymotion_video(
+                    self.save_dir, video_url, download_type=download_type
+                )
+            meta = {
+                "platform": "dailymotion",
+                "post_id": info.get("id", ""),
+                "filename": info["filename"],
+                "download_type": download_type,
+                "timestamp": datetime.now().isoformat(),
+                "post_url": info.get("url", video_url),
+                "title": info.get("title", ""),
+            }
+            self.save_metadata(meta)
+            return {"status": "success", "filename": info["filename"], "metadata": meta}
+        except Exception as e:
+            logging.error(f"dailymotion download error: {e}")
+            return {"status": "failed", "error": str(e)}
+
     # ── Thumbnail download ────────────────────────────────────────────────────
 
     def download_youtube_thumbnail(self, video_url: str):
@@ -970,6 +995,19 @@ class AppUI:
             self._apply_captions(result, url, lang)
         self._show_result(result)
 
+    def handle_dailymotion(self):
+        url = self.ui.ask("dailymotion video url")
+        if url.lower() == 'q' or not url.strip():
+            return
+        dt = render_download_submenu(self.ui)
+        if not dt:
+            return
+        want_caps, lang = self._ask_captions()
+        result = self.downloader.download_dailymotion(url, download_type=dt)
+        if want_caps and result and result.get("status") == "success":
+            self._apply_captions(result, url, lang)
+        self._show_result(result)
+
     def handle_youtube_segment(self):
         url = self.ui.ask("youtube video url")
         if url.lower() == 'q' or not url.strip():
@@ -1108,10 +1146,13 @@ class AppUI:
             task = prog.add_task("batch", total=len(urls))
             for i, url in enumerate(urls, 1):
                 prog.update(task, description=f"[{i}/{len(urls)}] {url[:50]}")
-                if "instagram.com" in url:
+                platform = detect_platform(url)
+                if platform == "instagram":
                     r = self.downloader.download_instagram(url, dt)
-                elif "youtube.com" in url or "youtu.be" in url:
+                elif platform == "youtube":
                     r = self.downloader.download_youtube(url, dt)
+                elif platform == "dailymotion":
+                    r = self.downloader.download_dailymotion(url, dt)
                 else:
                     self.ui.warn(f"unsupported url — skipping: {url[:60]}")
                     prog.advance(task); continue
@@ -1300,13 +1341,14 @@ class AppUI:
             "6": self.handle_change_dir,
             "7": self.handle_clipforge,
             "8": self.handle_thumbnail,
+            "9": self.handle_dailymotion,
         }
 
         while True:
             render_menu(self.ui)
             choice = self.ui.ask_choice(
                 "select command",
-                ["1", "2", "3", "4", "5", "6", "7", "8", "q"],
+                ["1", "2", "3", "4", "5", "6", "7", "8", "9", "q"],
                 default="2",
             )
 

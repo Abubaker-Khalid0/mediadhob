@@ -21,9 +21,10 @@ from textual.widgets import (
 )
 from rich.text import Text
 from mediadhob.config import configure_runtime
+from mediadhob.dailymotion import detect_platform
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -319,6 +320,7 @@ class MediadhobApp(App):
                 yield Button("▪ All", id="nav-all", classes="nav-item -active")
                 yield Button("◆ Instagram", id="nav-instagram", classes="nav-item")
                 yield Button("► YouTube", id="nav-youtube", classes="nav-item")
+                yield Button("● Dailymotion", id="nav-dailymotion", classes="nav-item")
                 yield Button("✦ ClipForge", id="nav-clips", classes="nav-item")
                 yield Button("▣ Thumbnails", id="nav-thumbs", classes="nav-item")
                 yield Static("", classes="nav-spacer")
@@ -389,7 +391,7 @@ class MediadhobApp(App):
 
         # Welcome log
         log = self.query_one("#log-panel", RichLog)
-        log.write(Text("✧ MEDIADHOB v0.2.0 ready", style="bold #bb9af7"))
+        log.write(Text("✧ MEDIADHOB v0.3.0 ready", style="bold #bb9af7"))
         log.write(Text(f"  ⌂ {self.save_dir}", style="#565f89"))
         if self.username:
             log.write(Text(f"  ◆ instagram: {self.username}", style="#73daca"))
@@ -412,6 +414,7 @@ class MediadhobApp(App):
             platform_map = {
                 "instagram": ["instagram"],
                 "youtube": ["youtube"],
+                "dailymotion": ["dailymotion"],
                 "clips": ["youtube"],
                 "thumbs": ["youtube_thumbnail"],
             }
@@ -449,6 +452,8 @@ class MediadhobApp(App):
                 pf_text = Text(pf_upper, style="bold #f7768e")
             elif "THUMBNAIL" in pf_upper:
                 pf_text = Text("THUMB", style="bold #e0af68")
+            elif "DAILYMOTION" in pf_upper:
+                pf_text = Text("DAILYMOTION", style="bold #7dcfff")
             else:
                 pf_text = Text(pf_upper, style="bold #73daca")
 
@@ -543,16 +548,13 @@ class MediadhobApp(App):
 
     def _start_download(self, url: str) -> None:
         """Detect platform and prompt for format."""
-        if "instagram.com" in url or "instagr.am" in url:
+        platform = detect_platform(url)
+        if platform in {"instagram", "youtube", "dailymotion"}:
             self._pending_url = url
-            self._pending_platform = "instagram"
-            self.push_screen(FormatModal(), self._handle_format_result)
-        elif "youtube.com" in url or "youtu.be" in url:
-            self._pending_url = url
-            self._pending_platform = "youtube"
+            self._pending_platform = platform
             self.push_screen(FormatModal(), self._handle_format_result)
         else:
-            self._log("✘ unsupported URL — only Instagram & YouTube", "#f7768e")
+            self._log("✘ unsupported URL — Instagram, YouTube, or Dailymotion", "#f7768e")
 
     def _handle_format_result(self, fmt: str) -> None:
         if not fmt:
@@ -571,6 +573,8 @@ class MediadhobApp(App):
             dl = self._get_downloader()
             if platform == "instagram":
                 result = dl.download_instagram(url, download_type=fmt)
+            elif platform == "dailymotion":
+                result = dl.download_dailymotion(url, download_type=fmt)
             else:
                 result = dl.download_youtube(url, download_type=fmt)
 
