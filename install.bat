@@ -32,6 +32,11 @@ where ffmpeg >nul 2>&1
 if errorlevel 1 echo Warning: ffmpeg is missing. Install FFmpeg and add it to PATH.
 where ffprobe >nul 2>&1
 if errorlevel 1 echo Warning: ffprobe is missing. Install FFmpeg and add it to PATH.
+where deno >nul 2>&1
+if errorlevel 1 (
+    where node >nul 2>&1
+    if errorlevel 1 echo Warning: Node.js 22+ or Deno is missing. YouTube downloads need a JavaScript runtime.
+)
 echo.
 echo Installed. Run from this directory:
 echo   .venv\Scripts\mediadhob.exe

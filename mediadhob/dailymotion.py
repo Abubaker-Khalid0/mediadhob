@@ -163,7 +163,20 @@ class DailymotionDL(yt_dlp.YoutubeDL):
         return super().urlopen(request)
 
 
-def download(save_dir: str, video_url: str, download_type: str = "video+audio") -> dict:
+def preview_options(**extra) -> dict:
+    """yt-dlp options for reading a Dailymotion title without downloading."""
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "impersonate": _impersonate_target(),
+    }
+    options.update(extra)
+    return options
+
+
+def download(save_dir: str, video_url: str, download_type: str = "video+audio", progress_callback=None) -> dict:
     """Download one Dailymotion video into save_dir/Dailymotion."""
     if download_type not in DOWNLOAD_TYPES:
         raise ValueError(f"invalid download type: {download_type}")
@@ -196,6 +209,8 @@ def download(save_dir: str, video_url: str, download_type: str = "video+audio") 
         "impersonate": _impersonate_target(),
         **_format_options(download_type),
     }
+    if progress_callback:
+        options["progress_hooks"] = [progress_callback]
 
     with DailymotionDL(options, auto_init=False) as ydl:
         ydl.add_info_extractor(DailymotionIE())

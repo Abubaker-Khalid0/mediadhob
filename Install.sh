@@ -26,6 +26,9 @@ for program in ffmpeg ffprobe; do
         echo "Warning: $program is missing. Install FFmpeg and add it to PATH."
     fi
 done
+if ! command -v deno >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then
+    echo "Warning: Node.js 22+ or Deno is missing. YouTube downloads need a JavaScript runtime."
+fi
 printf '\nInstalled. Run from this directory:\n  .venv/bin/mediadhob\n'
 echo "Or activate with: source .venv/bin/activate"
 echo "For local transcription: .venv/bin/python -m pip install '.[captions]'"

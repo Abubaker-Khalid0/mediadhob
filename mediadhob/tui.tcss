@@ -1,210 +1,71 @@
-/* ══════════════════════════════════════════════════════════════════════════
-   MEDIADHOB TUI — torlink-inspired dark theme
-   Dark background, purple/blue accents, bordered panels
-   ══════════════════════════════════════════════════════════════════════════ */
-
-Screen {
-    background: #0f0f1a;
-    color: #c0caf5;
-}
-
-/* ── App Layout ────────────────────────────────────────────────────────── */
-
-#app-layout {
-    height: 1fr;
-}
-
-/* ── Sidebar ───────────────────────────────────────────────────────────── */
-
-#sidebar {
-    width: 22;
-    background: #0f0f1a;
-    padding: 1 0 1 1;
-}
-
-#sidebar-brand {
-    height: 3;
-    padding: 0 1;
-    content-align: left middle;
-}
-
-.nav-item {
-    height: 2;
-    background: transparent;
-    color: #a9b1d6;
-    border: none;
-    padding: 0 1;
-    text-align: left;
-    width: 100%;
-    min-width: 18;
-}
-
-.nav-item:hover {
-    color: #7dcfff;
-    background: #1a1b26;
-}
-
-.nav-item:focus {
-    color: #7dcfff;
-    background: #1a1b26;
-}
-
-.nav-item.-active {
-    color: #7dcfff;
-    background: #1a1b26;
-    text-style: bold;
-}
-
-.nav-spacer {
-    height: 2;
-}
-
-/* ── Main Content ──────────────────────────────────────────────────────── */
-
-#main-content {
-    padding: 0 2 0 1;
-}
-
-/* ── Banner ────────────────────────────────────────────────────────────── */
-
-#banner {
-    height: auto;
-    max-height: 9;
-    padding: 0 0 1 0;
-}
-
-/* ── URL Input Box ─────────────────────────────────────────────────────── */
-
-#url-box {
-    height: 5;
-    border: solid #5d7bf0;
-    background: #0f0f1a;
-    padding: 0 1;
-    margin-bottom: 1;
-}
-
-#url-box:focus-within {
-    border: solid #7aa2f7;
-}
-
-#url-label {
-    height: 1;
-    padding: 0 0;
-}
-
-#url-input {
-    background: #0f0f1a;
-    color: #c0caf5;
-    border: none;
-    padding: 0 1;
-}
-
-#url-input:focus {
-    border: none;
-}
-
-Input {
-    background: #0f0f1a;
-    border: none;
-}
-
-Input:focus {
-    border: none;
-}
-
-Input > .input--cursor {
-    color: #7dcfff;
-}
-
-/* ── Downloads Table Box ───────────────────────────────────────────────── */
-
-#table-box {
-    border: solid #5d7bf0;
-    background: #0f0f1a;
-    padding: 0 1;
-    height: 1fr;
-    margin-bottom: 1;
-}
-
-#table-title {
-    height: 1;
-    padding: 0;
-}
-
-#table-subtitle {
-    height: 1;
-    padding: 0 0 0 0;
-}
-
-#downloads-table {
-    height: 1fr;
-}
-
-DataTable {
-    background: #0f0f1a;
-    color: #a9b1d6;
-    height: 1fr;
-}
-
-DataTable > .datatable--header {
-    background: #1a1b26;
-    color: #565f89;
-    text-style: bold;
-}
-
-DataTable > .datatable--cursor {
-    background: #292e42;
-    color: #7dcfff;
-    text-style: bold;
-}
-
-DataTable > .datatable--hover {
-    background: #1f2335;
-}
-
-DataTable > .datatable--even-row {
-    background: #12121f;
-}
-
-/* ── Log Panel ─────────────────────────────────────────────────────────── */
-
-#log-panel {
-    height: 8;
-    min-height: 6;
-    max-height: 10;
-    border: solid #3b4261;
-    background: #0f0f1a;
-    padding: 0 1;
-}
-
-RichLog {
-    background: #0f0f1a;
-    color: #a9b1d6;
-    scrollbar-size: 1 1;
-}
-
-/* ── Footer ────────────────────────────────────────────────────────────── */
-
-Footer {
-    background: #1a1b26;
-    color: #565f89;
-}
-
-Footer > .footer--key {
-    background: #292e42;
-    color: #c0caf5;
-    text-style: bold;
-}
-
-Footer > .footer--description {
-    color: #565f89;
-}
-
-/* ── Scrollbar styling ─────────────────────────────────────────────────── */
-
-* {
-    scrollbar-background: #1a1b26;
-    scrollbar-color: #3b4261;
-    scrollbar-color-hover: #5d7bf0;
-    scrollbar-color-active: #7aa2f7;
-}
+/* OpenCode default TUI, pinned to f7577a1f65b4. Dimensions are terminal cells. */
+Screen { background: $oc-bg; color: $oc-text; layers: base overlay; }
+* { scrollbar-size: 1 1; scrollbar-background: $oc-bg; scrollbar-color: $oc-scrollbar;
+    scrollbar-color-hover: $oc-muted; scrollbar-color-active: $oc-accent; }
+#workspace { width: 100%; height: 1fr; padding: 0 2; align: center middle; }
+#home { width: 100%; max-width: 75; height: auto; padding-top: 3; }
+#banner { width: 100%; height: auto; content-align: center middle; margin: 0 0 2 0; }
+#preview-card { display: none; width: 100%; height: auto; margin: 0 0 1 0; padding: 0 1; color: $oc-text; }
+#composer { width: 100%; height: auto; }
+#prompt-row { height: 3; background: $oc-prompt; }
+#prompt-stripe { width: 1; height: 3; color: $oc-agent; background: $oc-bg; }
+#prompt-body { width: 1fr; height: 3; padding: 1 2 0 2; }
+Input { height: 1; padding: 0; margin: 0; border: none; color: $oc-text; background: transparent; }
+Input:focus { border: none; background-tint: transparent; }
+Input > .input--placeholder { color: $oc-muted; }
+#prompt-bottom { height: 1; width: 100%; }
+#prompt-footer { height: 1; color: $oc-muted; }
+#save-path { width: 1fr; height: 1; text-overflow: ellipsis; text-wrap: nowrap; }
+Button.text-button { border: none; background: transparent; color: $oc-muted; min-width: 0;
+    width: auto; height: 1; padding: 0; margin: 0; text-style: none; }
+Button.text-button:hover, Button.text-button:focus { border: none; background: $oc-panel; color: $oc-text; text-style: none; }
+Button.text-button.-active { border: none; background: $oc-panel; color: $oc-text; tint: transparent; }
+#command-button { width: auto; min-width: 16; margin-left: 2; }
+#progress-panel { display: none; height: auto; margin-top: 1; }
+#activity-status { height: auto; max-height: 2; margin-top: 1; }
+#session { display: none; width: 100%; height: 1fr; padding: 1 1 0 1; }
+.session #workspace { align: center top; }
+.session #session { display: block; }
+.session #home { height: auto; margin-top: 1; margin-bottom: 1; padding-top: 0; }
+.session #banner { display: none; }
+.session #preview-card { display: none; }
+#session-header { height: 1; }
+#table-title { width: 1fr; height: 1; }
+#table-subtitle { height: 1; color: $oc-muted; margin: 1 0; }
+#downloads-table { height: 1fr; min-height: 3; background: $oc-bg; color: $oc-text; }
+DataTable > .datatable--header { background: $oc-bg; color: $oc-muted; text-style: none; }
+DataTable > .datatable--cursor { background: $oc-focus; color: $oc-focus-text; text-style: none; }
+DataTable > .datatable--hover { background: $oc-panel; }
+DataTable > .datatable--fixed { background: $oc-bg; }
+#empty-history { height: auto; color: $oc-muted; margin: 1 0; }
+#activity-title { height: 1; color: $oc-text; margin-top: 1; }
+#log-panel { height: 6; min-height: 2; background: $oc-bg; color: $oc-muted; padding: 0 2; }
+.narrow #workspace { padding: 0 1; }
+.narrow #prompt-body { padding-left: 1; padding-right: 1; }
+.narrow #session { padding: 0; }
+.short #banner { margin-bottom: 1; }
+.short #home { padding-top: 0; }
+.short #log-panel { height: 2; }
+.short #activity-title { display: none; }
+.short #table-subtitle { margin: 0; }
+.compact #downloads-table { min-height: 3; }
+OpenCodeDialog { background: #000000 59%; align: center top; }
+.dialog { width: 60; max-width: 100%; height: auto; margin: 0; padding: 1 3; background: $oc-dialog; color: $oc-text; }
+.dialog-header { height: 1; margin-bottom: 1; }
+.dialog-title { height: 1; width: 1fr; }
+#dialog-close { width: 3; }
+#choice-search { margin-bottom: 1; }
+#choices { border: none; padding: 0; margin: 0 -2; height: auto; background: $oc-dialog; }
+#choices:focus { border: none; background: $oc-dialog; background-tint: transparent; }
+#choices > .option-list--option { padding: 0 2; }
+#choices > .option-list--option-highlighted, #choices:focus > .option-list--option-highlighted {
+    background: $oc-focus; color: $oc-focus-text; text-style: none; }
+#choices > .option-list--option-disabled { color: $oc-category; }
+#choices > .option-list--option-hover { background: $oc-raised; }
+#no-results { color: $oc-muted; height: 2; }
+.dialog-description { color: $oc-muted; height: auto; margin-bottom: 1; }
+.dialog-hint { color: $oc-muted; height: 1; margin-top: 1; }
+.dialog-body { height: auto; max-height: 20; }
+#toast { display: none; layer: overlay; position: absolute;
+    width: 60; height: auto; max-height: 10;
+    background: $oc-raised; color: $oc-text; border: solid $oc-info; padding: 1 2; }

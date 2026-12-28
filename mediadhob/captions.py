@@ -124,20 +124,21 @@ class CaptionEngine:
         # Try manual subs first, then auto-generated
         for use_auto in (False, True):
             outtmpl = base + "_subtmp.%(ext)s"
-            ydl_opts = {
-                "skip_download": True,
-                "writesubtitles": not use_auto,
-                "writeautomaticsub": use_auto,
-                "subtitleslangs": [lang_code],
-                "subtitlesformat": "srt/vtt/best",
-                "outtmpl": outtmpl,
-                "quiet": True,
-                "no_warnings": True,
-                "postprocessors": [{
+            from mediadhob.youtube import youtube_ydl_opts
+            ydl_opts = youtube_ydl_opts(
+                skip_download=True,
+                writesubtitles=not use_auto,
+                writeautomaticsub=use_auto,
+                subtitleslangs=[lang_code],
+                subtitlesformat="srt/vtt/best",
+                outtmpl=outtmpl,
+                quiet=True,
+                no_warnings=True,
+                postprocessors=[{
                     "key": "FFmpegSubtitlesConvertor",
                     "format": "srt",
                 }],
-            }
+            )
 
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:

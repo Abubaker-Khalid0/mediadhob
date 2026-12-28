@@ -1,703 +1,675 @@
-"""
-tui.py — Professional Textual TUI for MEDIADHOB
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Inspired by torlink's dark-panel aesthetic: sidebar navigation,
-URL input bar, downloads table, and a keybinding footer.
-"""
-
-import os
-import json
+"""OpenCode's terminal design adapted to MEDIADHOB's Python download engine."""
 import argparse
-from datetime import datetime
+import json
+import os
+import time
+from pathlib import Path
+from urllib.parse import urlparse
 
-from textual import on, work
-from textual.app import App, ComposeResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, Container
-from textual.screen import ModalScreen
-from textual.widgets import (
-    Static, Input, DataTable, Footer,
-    RichLog, Button,
-)
 from rich.text import Text
-from mediadhob.config import configure_runtime
-from mediadhob.dailymotion import detect_platform
+from textual import events, on, work
+from textual.app import App
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, DataTable, Input, RichLog, Static
+
+from mediadhob.arabic import display_text
+from mediadhob.config import configure_runtime, persist_save_path, redact_sensitive
+from mediadhob.design import SPINNER, colors, textual_theme, wordmark
+from mediadhob.i18n import format_label, t
+from mediadhob.preview import fetch_preview
+from mediadhob.ui import (
+    AlignInput, Choice, ChoiceModal, CookieModal, FormatModal, InfoModal, SaveDirModal,
+    SessionIdModal, TextButton, Toast, align_text,
+)
+
+class UrlInput(AlignInput):
+    """Open the command list when / is typed into an empty URL field."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.character == "/" and not self.value and len(self.app.screen_stack) == 1:
+            event.stop()
+            event.prevent_default()
+            self.app.action_commands()
+            return
+        await super()._on_key(event)
 
 
-VERSION = "0.3.0"
+def platform_label(platform):
+    key = "platform_" + str(platform or "")
+    if platform in ("youtube", "instagram", "dailymotion", "youtube_thumbnail"):
+        return t(key)
+    return str(platform or "—")
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  GRADIENT TEXT HELPER
-# ══════════════════════════════════════════════════════════════════════════════
-
-def _hex_to_rgb(h: str):
-    h = h.lstrip('#')
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def _rgb_to_hex(r: int, g: int, b: int) -> str:
-    return f"#{r:02x}{g:02x}{b:02x}"
-
-
-def gradient_text(text: str, stops=None, bold: bool = False) -> Text:
-    """Apply a smooth horizontal multi-stop gradient across a single line."""
-    stops = stops or ["#7dcfff", "#7aa2f7", "#bb9af7", "#f7768e"]
-    rgb_stops = [_hex_to_rgb(s) for s in stops]
-    out = Text()
-    n = max(len(text) - 1, 1)
-    segs = len(rgb_stops) - 1
-    for i, ch in enumerate(text):
-        f = (i / n) * segs
-        idx = min(int(f), segs - 1)
-        t = f - idx
-        (r1, g1, b1), (r2, g2, b2) = rgb_stops[idx], rgb_stops[idx + 1]
-        col = _rgb_to_hex(
-            int(r1 + (r2 - r1) * t),
-            int(g1 + (g2 - g1) * t),
-            int(b1 + (b2 - b1) * t),
-        )
-        out.append(ch, style=f"bold {col}" if bold else col)
-    return out
+def platform_for(url):
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
+        return None
+    for platform, domains in (
+        ("youtube", ("youtube.com", "youtu.be")),
+        ("instagram", ("instagram.com", "instagr.am")),
+        ("dailymotion", ("dailymotion.com", "dai.ly")),
+    ):
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return platform
+    return None
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  BANNER
-# ══════════════════════════════════════════════════════════════════════════════
+def progress_bar(ratio, width=28):
+    width = max(8, int(width))
+    filled = max(0, min(width, round(float(ratio) * width)))
+    return "█" * filled + "░" * (width - filled)
 
-BANNER_LINES = [
-    r" ███╗   ███╗███████╗██████╗ ██╗ █████╗ ██████╗ ██╗  ██╗ ██████╗ ██████╗ ",
-    r" ████╗ ████║██╔════╝██╔══██╗██║██╔══██╗██╔══██╗██║  ██║██╔═══██╗██╔══██╗",
-    r" ██╔████╔██║█████╗  ██║  ██║██║███████║██║  ██║███████║██║   ██║██████╔╝",
-    r" ██║╚██╔╝██║██╔══╝  ██║  ██║██║██╔══██║██║  ██║██╔══██║██║   ██║██╔══██╗",
-    r" ██║ ╚═╝ ██║███████╗██████╔╝██║██║  ██║██████╔╝██║  ██║╚██████╔╝██████╔╝",
-    r" ╚═╝     ╚═╝╚══════╝╚═════╝ ╚═╝╚═╝  ╚═╝╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚═════╝",
-]
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  FORMAT SELECTION MODAL
-# ══════════════════════════════════════════════════════════════════════════════
-
-class FormatModal(ModalScreen[str]):
-    """Modal dialog for selecting download format."""
-
-    DEFAULT_CSS = """
-    FormatModal {
-        align: center middle;
-    }
-    #format-dialog {
-        width: 55;
-        height: auto;
-        background: #1f2335;
-        border: solid #5d7bf0;
-        padding: 1 2;
-    }
-    #format-title {
-        text-align: center;
-        text-style: bold;
-        color: #bb9af7;
-        padding-bottom: 1;
-    }
-    .fmt-btn {
-        width: 100%;
-        margin-bottom: 1;
-    }
-    """
-
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="format-dialog"):
-            yield Static("✧ Output Format", id="format-title")
-            yield Button("⤓  Video + Audio  (best mp4)", id="btn-va", variant="primary", classes="fmt-btn")
-            yield Button("►  Video Only     (no audio)", id="btn-vo", classes="fmt-btn")
-            yield Button("♪  Audio Only     (m4a)", id="btn-ao", classes="fmt-btn")
-            yield Button("⏻  Cancel", id="btn-cancel", variant="error", classes="fmt-btn")
-
-    @on(Button.Pressed, "#btn-va")
-    def select_va(self) -> None:
-        self.dismiss("video+audio")
-
-    @on(Button.Pressed, "#btn-vo")
-    def select_vo(self) -> None:
-        self.dismiss("video_only")
-
-    @on(Button.Pressed, "#btn-ao")
-    def select_ao(self) -> None:
-        self.dismiss("audio_only")
-
-    @on(Button.Pressed, "#btn-cancel")
-    def cancel(self) -> None:
-        self.dismiss("")
-
-    def action_cancel(self) -> None:
-        self.dismiss("")
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  COOKIE REFRESH MODAL
-# ══════════════════════════════════════════════════════════════════════════════
-
-class CookieModal(ModalScreen[str]):
-    """Modal for Instagram cookie refresh options."""
-
-    DEFAULT_CSS = """
-    CookieModal {
-        align: center middle;
-    }
-    #cookie-dialog {
-        width: 55;
-        height: auto;
-        background: #1f2335;
-        border: solid #5d7bf0;
-        padding: 1 2;
-    }
-    #cookie-title {
-        text-align: center;
-        text-style: bold;
-        color: #bb9af7;
-        padding-bottom: 1;
-    }
-    .cookie-btn {
-        width: 100%;
-        margin-bottom: 1;
-    }
-    """
-
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="cookie-dialog"):
-            yield Static("⚙ Instagram Cookie Refresh", id="cookie-title")
-            yield Button("⟳  Auto Login (Private API)", id="btn-auto", variant="primary", classes="cookie-btn")
-            yield Button("⛓  Paste sessionid manually", id="btn-manual", classes="cookie-btn")
-            yield Button("⏻  Cancel", id="btn-cancel", variant="error", classes="cookie-btn")
-
-    @on(Button.Pressed, "#btn-auto")
-    def auto_login(self) -> None:
-        self.dismiss("auto")
-
-    @on(Button.Pressed, "#btn-manual")
-    def manual(self) -> None:
-        self.dismiss("manual")
-
-    @on(Button.Pressed, "#btn-cancel")
-    def cancel(self) -> None:
-        self.dismiss("")
-
-    def action_cancel(self) -> None:
-        self.dismiss("")
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  SESSIONID INPUT MODAL
-# ══════════════════════════════════════════════════════════════════════════════
-
-class SessionIdModal(ModalScreen[str]):
-    """Modal for pasting sessionid manually."""
-
-    DEFAULT_CSS = """
-    SessionIdModal {
-        align: center middle;
-    }
-    #sid-dialog {
-        width: 65;
-        height: auto;
-        background: #1f2335;
-        border: solid #5d7bf0;
-        padding: 1 2;
-    }
-    #sid-title {
-        text-align: center;
-        text-style: bold;
-        color: #bb9af7;
-        padding-bottom: 1;
-    }
-    #sid-help {
-        color: #565f89;
-        padding-bottom: 1;
-    }
-    #sid-input {
-        margin-bottom: 1;
-    }
-    """
-
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="sid-dialog"):
-            yield Static("⛓ Paste sessionid", id="sid-title")
-            yield Static(
-                "Open instagram.com → F12 → Application → Cookies → sessionid",
-                id="sid-help"
-            )
-            yield Input(placeholder="paste sessionid value here...", id="sid-input", password=True)
-            yield Button("✔  Save", id="btn-save", variant="success")
-            yield Button("⏻  Cancel", id="btn-cancel", variant="error")
-
-    @on(Input.Submitted, "#sid-input")
-    def submit_input(self, event: Input.Submitted) -> None:
-        self.dismiss(event.value.strip())
-
-    @on(Button.Pressed, "#btn-save")
-    def save(self) -> None:
-        val = self.query_one("#sid-input", Input).value.strip()
-        self.dismiss(val)
-
-    @on(Button.Pressed, "#btn-cancel")
-    def cancel(self) -> None:
-        self.dismiss("")
-
-    def action_cancel(self) -> None:
-        self.dismiss("")
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  MAIN APP
-# ══════════════════════════════════════════════════════════════════════════════
 
 class MediadhobApp(App):
-    """MEDIADHOB — Professional Media Toolkit TUI."""
-
     CSS_PATH = "tui.tcss"
     TITLE = "mediadhob"
-
+    ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
-        Binding("slash", "focus_search", "/ Search", show=True),
-        Binding("d", "download", "d Download", show=True),
-        Binding("r", "refresh_cookies", "r Refresh", show=True),
-        Binding("s", "settings_action", "s Settings", show=True),
-        Binding("tab", "switch_panel", "tab Switch", show=True),
-        Binding("question_mark", "show_help", "? Keys", show=True),
-        Binding("q", "quit_app", "q Quit", show=True),
+        Binding("ctrl+p", "commands", "Commands", priority=True),
+        Binding("ctrl+c", "quit_app", "Quit", priority=True),
+        Binding("ctrl+d", "history", "Downloads", priority=True),
+        Binding("ctrl+n", "home", "New download", priority=True),
+        Binding("escape", "home", "Home"), Binding("slash", "commands", "Commands"),
+        Binding("d", "download", "Download"), Binding("r", "refresh_cookies", "Instagram"),
+        Binding("s", "settings_action", "Settings"), Binding("question_mark", "show_help", "Help"),
+        Binding("q", "quit_app", "Quit"),
     ]
 
-    def __init__(self, save_dir: str = None):
+    def __init__(self, save_dir=None, theme="dark"):
         super().__init__()
-        self.save_dir = save_dir or os.environ.get('SAVE_PATH', 'downloaded_media')
-        self.username = os.environ.get('INSTA_USER')
-        self.password = os.environ.get('INSTA_PASS')
-        self.downloads_count = 0
-        self.current_filter = "all"
-        self._downloader = None
-        self._metadata = []
+        for mode in ("dark", "light"):
+            self.register_theme(textual_theme(mode))
+        self.mode, self.theme = theme, f"opencode-{theme}"
+        self.save_dir = save_dir or os.environ.get("SAVE_PATH", "downloaded_media")
+        self.username, self.password = os.environ.get("INSTA_USER"), os.environ.get("INSTA_PASS")
+        self.current_filter, self.downloads_count = "all", 0
+        self._metadata, self._visible_entries, self._downloader = [], [], None
+        self._busy = self._cookie_busy = self._preview_busy = False
+        self._pending_url = self._pending_platform = ""
+        self._preview = None
+        self._progress = {"ratio": None, "done": 0, "total": None, "speed": None, "eta": None}
+        self._activity, self._status_severity = t("ready"), "muted"
+        self._spinner, self._last_progress = 0, 0.0
         self._load_metadata()
 
+    @property
+    def palette(self):
+        return colors(self.mode)
+
+    def check_action(self, action, parameters):
+        # Global shortcuts must never change the background screen of a dialog.
+        if len(self.screen_stack) > 1 and action in {
+            "commands", "history", "home", "focus_search", "download", "refresh_cookies",
+            "settings_action", "show_help", "quit_app", "toggle_theme",
+        }:
+            return False
+        return True
+
     def _load_metadata(self):
-        """Load download history from metadata.json."""
-        meta_file = os.path.join(self.save_dir, 'metadata.json')
-        if os.path.exists(meta_file):
-            try:
-                with open(meta_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if isinstance(data, list):
-                        self._metadata = data
-                        self.downloads_count = len(data)
-            except (json.JSONDecodeError, IOError):
-                self._metadata = []
+        self._metadata = []
+        try:
+            data = json.loads(Path(self.save_dir, "metadata.json").read_text("utf-8"))
+            if isinstance(data, list):
+                self._metadata = [row for row in data if isinstance(row, dict)]
+        except (OSError, ValueError):
+            pass
+        self.downloads_count = len(self._metadata)
 
     def _get_downloader(self):
-        """Lazy-init the MediaDownloader."""
         if self._downloader is None:
-            from mediadhob.main import MediaDownloader, UIHelper
             from rich.console import Console
+            from mediadhob.engine import MediaDownloader, UIHelper
             console = Console(quiet=True)
-            ui = UIHelper(console)
-            self._downloader = MediaDownloader(
-                console, ui,
-                username=self.username,
-                password=self.password,
-                save_dir=self.save_dir,
-            )
+            self._downloader = MediaDownloader(console, UIHelper(console), username=self.username,
+                password=self.password, save_dir=self.save_dir, progress_callback=self._progress_from_thread)
         return self._downloader
 
-    def compose(self) -> ComposeResult:
-        with Horizontal(id="app-layout"):
-            # ── Sidebar ──
-            with Vertical(id="sidebar"):
-                yield Static(id="sidebar-brand")
-                yield Button("▪ All", id="nav-all", classes="nav-item -active")
-                yield Button("◆ Instagram", id="nav-instagram", classes="nav-item")
-                yield Button("► YouTube", id="nav-youtube", classes="nav-item")
-                yield Button("● Dailymotion", id="nav-dailymotion", classes="nav-item")
-                yield Button("✦ ClipForge", id="nav-clips", classes="nav-item")
-                yield Button("▣ Thumbnails", id="nav-thumbs", classes="nav-item")
-                yield Static("", classes="nav-spacer")
-                yield Button("⌂ Downloads", id="nav-downloads", classes="nav-item")
-                yield Button("⚙ Settings", id="nav-settings", classes="nav-item")
-
-            # ── Main content ──
-            with Vertical(id="main-content"):
-                # Banner
+    def compose(self):
+        with Vertical(id="workspace"):
+            with Vertical(id="session"):
+                with Horizontal(id="session-header"):
+                    yield Static(t("downloads"), id="table-title")
+                    yield TextButton(t("new_download"), id="new-download", classes="text-button")
+                yield Static("", id="table-subtitle")
+                yield DataTable(id="downloads-table", zebra_stripes=False, cursor_type="row")
+                yield Static(t("empty_history"), id="empty-history")
+                yield Static(t("activity"), id="activity-title")
+                yield RichLog(id="log-panel", markup=False, wrap=True, max_lines=500)
+            with Vertical(id="home"):
                 yield Static(id="banner")
+                yield Static(id="preview-card")
+                with Vertical(id="composer"):
+                    with Horizontal(id="prompt-row"):
+                        yield Static("┃\n┃\n┃", id="prompt-stripe")
+                        with Vertical(id="prompt-body"):
+                            yield UrlInput(placeholder=t("paste_url"), id="url-input", select_on_focus=False)
+                    yield Static(id="prompt-bottom")
+                    with Horizontal(id="prompt-footer"):
+                        yield Static(id="save-path", markup=False)
+                        yield TextButton(t("commands"), id="command-button", classes="text-button")
+                    yield Static(id="progress-panel", markup=False)
+                    yield Static(id="activity-status", markup=False)
+        yield Toast()
 
-                # URL input (like torlink's search box)
-                with Vertical(id="url-box"):
-                    yield Static(id="url-label")
-                    yield Input(
-                        placeholder="Search or paste a URL...",
-                        id="url-input",
-                    )
-
-                # Downloads table (like torlink's latest panel)
-                with Vertical(id="table-box"):
-                    yield Static(id="table-title")
-                    yield Static(id="table-subtitle")
-                    yield DataTable(id="downloads-table")
-
-                # Log panel
-                yield RichLog(id="log-panel", highlight=True, markup=True)
-
-        yield Footer()
-
-    def on_mount(self) -> None:
-        """Initialize widgets after mount."""
-        # Banner with gradient
-        banner_widget = self.query_one("#banner", Static)
-        banner_parts = []
-        for line in BANNER_LINES:
-            banner_parts.append(gradient_text(line, bold=True))
-        combined = Text()
-        for part in banner_parts:
-            combined.append_text(part)
-            combined.append("\n")
-        banner_widget.update(combined)
-
-        # Sidebar brand
-        brand = self.query_one("#sidebar-brand", Static)
-        brand_text = Text()
-        brand_text.append(" ⚡", style="bold #73daca")
-        brand_text.append(" MEDIADHOB", style="bold #bb9af7")
-        brand.update(brand_text)
-
-        # URL label
-        url_label = self.query_one("#url-label", Static)
-        url_label.update(Text("❯ Search", style="bold #7aa2f7"))
-
-        # Table title
-        self._update_table_title()
-
-        # Table subtitle
-        sub = self.query_one("#table-subtitle", Static)
-        sub.update(Text("  newest across all sources", style="#565f89"))
-
-        # Setup table
-        table = self.query_one("#downloads-table", DataTable)
-        table.cursor_type = "row"
-        table.zebra_stripes = True
-        table.add_columns("#", "Name", "Size", "Platform", "Type", "Date")
+    def on_mount(self):
+        self._configure_table()
         self._populate_table()
+        self._refresh_chrome()
+        self._fit()
+        self.set_interval(.08, self._tick)
+        self.action_focus_search()
 
-        # Welcome log
-        log = self.query_one("#log-panel", RichLog)
-        log.write(Text("✧ MEDIADHOB v0.3.0 ready", style="bold #bb9af7"))
-        log.write(Text(f"  ⌂ {self.save_dir}", style="#565f89"))
-        if self.username:
-            log.write(Text(f"  ◆ instagram: {self.username}", style="#73daca"))
+    def on_resize(self):
+        if self.is_mounted:
+            self._configure_table()
+            self._populate_table()
+            self._fit()
+
+    def _narrow(self):
+        return self.size.width < 44
+
+    def _compact_table(self):
+        return self.size.width < 72
+
+    def _cell(self, value):
+        return value.copy() if isinstance(value, Text) else Text(str(value))
+
+    def _configure_table(self):
+        table = self.query_one("#downloads-table", DataTable)
+        table.clear(columns=True)
+        if self._compact_table():
+            columns = [
+                ("name", t("col_name"), max(16, self.size.width - 16)), ("date", t("col_date"), 10)]
         else:
-            log.write(Text("  ▲ INSTA_USER not set — use [r] to refresh cookies", style="#e0af68"))
-        log.write(Text("  ℹ / = search  d = download  r = refresh  ? = help", style="#7dcfff"))
+            columns = [
+                ("name", t("col_name"), 34), ("size", t("col_size"), None),
+                ("platform", t("col_platform"), None), ("type", t("col_type"), None),
+                ("date", t("col_date"), None),
+            ]
+        for key, label, width in columns:
+            table.add_column(self._cell(label), key=key, width=width)
 
-    def _update_table_title(self):
-        title = self.query_one("#table-title", Static)
-        title.update(Text(f"── Latest ({self.downloads_count}) ──", style="bold #7aa2f7"))
+    def _fit(self):
+        root_screen = self.screen_stack[0]
+        root_screen.set_class(self.size.width < 44, "narrow")
+        root_screen.set_class(self.size.height < 18, "short")
+        root_screen.set_class(self.size.width < 72, "compact")
+        showing_preview = bool(self._preview) and not root_screen.has_class("session")
+        toast_open = self.query_one(Toast).display
+        dialog_open = len(self.screen_stack) > 1
+        self.query_one("#banner").display = (
+            self.size.height >= 12
+            and not root_screen.has_class("session")
+            and not (showing_preview and self.size.height < 22)
+            and not ((toast_open or dialog_open) and self.size.width < 56)
+        )
+        width = max(1, min(75, self.size.width - (2 if self.size.width < 44 else 4)))
+        self.query_one("#banner", Static).update(
+            wordmark(self.mode, self.size.width < 56, width=width)
+        )
+        available = self.size.width - (2 if self.size.width < 44 else 4)
+        self.query_one("#home").styles.offset = ((available - width) % 2, 0)
+        toast_width = max(1, min(60, self.size.width - 6))
+        self.query_one(Toast).styles.width = toast_width
+        self.query_one("#prompt-bottom", Static).update(Text.assemble(
+            ("╹", self.palette["agent"]), ("▀" * (width - 1), self.palette["prompt"])))
+        self.query_one(Toast).styles.offset = (max(0, self.size.width - toast_width - 2), 1)
+        self.query_one("#url-input", UrlInput).placeholder = t("paste_url") if width >= 44 else t("paste_url_narrow")
+        self._render_preview()
+        self._render_progress()
 
-    def _populate_table(self, filter_platform: str = "all"):
-        """Fill the downloads table from metadata."""
+    def _refresh_chrome(self):
+        toast = self.query_one(Toast)
+        toast.styles.border = ("solid", self.palette[toast.severity])
+        self.query_one("#save-path", Static).update(self.save_dir)
+        self.query_one("#command-button", TextButton).label = t("commands")
+        self.query_one("#new-download", TextButton).label = t("new_download")
+        self.query_one("#empty-history", Static).update(align_text(t("empty_history")))
+        self.query_one("#activity-title", Static).update(align_text(t("activity")))
+        self._render_activity()
+        self._render_preview()
+        self._render_progress()
+
+    def _session_label(self):
+        return t("session_ready") if Path("cookies.txt").exists() else t("session_missing")
+
+    def _tick(self):
+        if not self.is_mounted:
+            return
+        if self._busy or self._cookie_busy or self._preview_busy:
+            self._spinner = (self._spinner + 1) % len(SPINNER)
+            self._render_activity()
+            self._render_progress()
+
+    def _render_activity(self):
+        if not self.is_mounted:
+            return
+        prefix = SPINNER[self._spinner] + " " if self._busy or self._cookie_busy or self._preview_busy else ""
+        self.query_one("#activity-status", Static).update(align_text(Text(prefix + self._activity, style=self.palette[self._status_severity])))
+        show_text = self._activity != t("ready") and not (self._busy and self._progress.get("ratio") is not None)
+        self.query_one("#activity-status").display = show_text
+
+    def _render_preview(self):
+        card = self.query_one("#preview-card", Static)
+        preview = self._preview
+        toast_open = self.query_one(Toast).display
+        visible = bool(preview) and not self.screen_stack[0].has_class("session") and not (toast_open and self.size.width < 56)
+        card.display = visible
+        if not visible:
+            card.update("")
+            return
+        platform = t("platform_" + preview["platform"]) if preview.get("platform") in ("youtube", "instagram", "dailymotion") else str(preview.get("platform") or "").title()
+        duration = preview.get("duration_label") or ""
+        uploader = display_text(preview.get("uploader") or "")
+        meta = " · ".join(part for part in (platform, duration, uploader) if part)
+        body = Text()
+        body.append(display_text(preview.get("title"), t("untitled")), style=self.palette["text"])
+        if meta:
+            body.append("\n" + meta, style=self.palette["muted"])
+        card.update(align_text(body))
+
+    def _render_progress(self):
+        panel = self.query_one("#progress-panel", Static)
+        if not self._busy:
+            panel.display = False
+            panel.update("")
+            return
+        panel.display = True
+        title = display_text((self._preview or {}).get("title") or self._pending_url or t("download"))
+        ratio = self._progress.get("ratio")
+        width = 12 if self._narrow() else 22
+        body = Text()
+        body.append(title + "\n", style=self.palette["text"])
+        if ratio is None:
+            body.append(SPINNER[self._spinner] + " " + self._activity, style=self.palette["info"])
+        else:
+            body.append(progress_bar(ratio, width) + "  ", style=self.palette["agent"])
+            body.append(f"{int(ratio * 100)}%", style=self.palette["info"])
+            parts = []
+            done, total = self._progress.get("done") or 0, self._progress.get("total")
+            if total:
+                parts.append(f"{self._bytes(done)} / {self._bytes(total)}")
+            elif done:
+                parts.append(self._bytes(done))
+            if self._progress.get("speed"):
+                parts.append(self._bytes(self._progress["speed"]) + t("speed_suffix"))
+            if self._progress.get("eta") is not None:
+                parts.append(t("seconds_left", count=int(self._progress["eta"])))
+            if parts:
+                body.append("\n" + " · ".join(parts), style=self.palette["muted"])
+        panel.update(align_text(body))
+
+    def _set_activity(self, message, severity="muted"):
+        self._activity, self._status_severity = redact_sensitive(str(message)), severity
+        self._render_activity()
+        self._render_progress()
+
+    @staticmethod
+    def _bytes(value):
+        value = float(value)
+        for unit in ("B", "KB", "MB", "GB"):
+            if value < 1024 or unit == "GB":
+                return f"{value:.1f} {unit}" if unit != "B" else f"{value:.0f} B"
+            value /= 1024
+
+    def _populate_table(self, filter_platform=None):
+        if filter_platform is not None:
+            self.current_filter = filter_platform
         table = self.query_one("#downloads-table", DataTable)
         table.clear()
-
-        entries = list(reversed(self._metadata))  # newest first
-
-        if filter_platform not in ("all", "downloads", "settings"):
-            platform_map = {
-                "instagram": ["instagram"],
-                "youtube": ["youtube"],
-                "dailymotion": ["dailymotion"],
-                "clips": ["youtube"],
-                "thumbs": ["youtube_thumbnail"],
-            }
-            allowed = platform_map.get(filter_platform, [])
-            entries = [e for e in entries if e.get("platform") in allowed]
-            if filter_platform == "clips":
-                entries = [e for e in entries if e.get("start_time")]
-
-        for i, entry in enumerate(entries[:25], 1):  # show last 25
-            name = entry.get("title") or os.path.basename(entry.get("filename", "?"))
-            if len(name) > 30:
-                name = name[:27] + "…"
-
-            platform = entry.get("platform", "?")
-            dl_type = entry.get("download_type", "?")
-            ts = entry.get("timestamp", "")
-            date_str = ts[:10] if ts else "—"
-
-            # File size
-            fpath = entry.get("filename", "")
-            if os.path.exists(fpath):
-                size_bytes = os.path.getsize(fpath)
-                if size_bytes > 1_073_741_824:
-                    size = f"{size_bytes / 1_073_741_824:.2f} GB"
-                elif size_bytes > 1_048_576:
-                    size = f"{size_bytes / 1_048_576:.1f} MB"
-                else:
-                    size = f"{size_bytes / 1024:.0f} KB"
-            else:
+        entries = list(reversed(self._metadata))
+        if self.current_filter in ("youtube", "instagram", "dailymotion", "thumbs", "clips"):
+            platform = "youtube_thumbnail" if self.current_filter == "thumbs" else "youtube" if self.current_filter == "clips" else self.current_filter
+            entries = [e for e in entries if e.get("platform") == platform and (self.current_filter != "clips" or e.get("start_time"))]
+        compact = self._compact_table()
+        for entry in entries:
+            filename = str(entry.get("filename") or "")
+            try:
+                size = self._bytes(os.path.getsize(filename))
+            except OSError:
                 size = "—"
-
-            # Color-coded platform
-            pf_upper = platform.upper()
-            if "INSTAGRAM" in pf_upper:
-                pf_text = Text(pf_upper, style="bold #f7768e")
-            elif "THUMBNAIL" in pf_upper:
-                pf_text = Text("THUMB", style="bold #e0af68")
-            elif "DAILYMOTION" in pf_upper:
-                pf_text = Text("DAILYMOTION", style="bold #7dcfff")
+            title = self._cell(Text(display_text(entry.get("title") or os.path.basename(filename), t("untitled"))))
+            date = str(entry.get("timestamp", ""))[:10] or "—"
+            if compact:
+                table.add_row(title, self._cell(date))
             else:
-                pf_text = Text(pf_upper, style="bold #73daca")
+                table.add_row(title, size, platform_label(entry.get("platform")),
+                    format_label(entry.get("download_type")), date)
+        self._visible_entries = entries
+        self.query_one("#empty-history").display = not entries
+        self.query_one("#table-title", Static).update(align_text(Text(t("downloads_count", count=len(entries)), style="bold")))
+        filter_label = t("filter_all") if self.current_filter == "all" else t("filter_" + self.current_filter)
+        self.query_one("#table-subtitle", Static).update(align_text(t("history_subtitle", filter=filter_label)))
 
-            table.add_row(
-                str(i),
-                name,
-                size,
-                pf_text,
-                dl_type,
-                date_str,
-            )
+    @on(DataTable.RowSelected, "#downloads-table")
+    def show_download(self, event: DataTable.RowSelected):
+        if event.cursor_row < len(self._visible_entries):
+            entry, body = self._visible_entries[event.cursor_row], Text()
+            for name, key in ((t("detail_title"), "title"), (t("detail_file"), "filename"), (t("detail_source"), "post_url"), (t("detail_platform"), "platform"), (t("detail_format"), "download_type"), (t("detail_saved"), "timestamp")):
+                value = format_label(entry.get(key)) if key == "download_type" else str(entry.get(key) or "—")
+                body.append(name + "\n", style="bold")
+                body.append(display_text(value) + "\n\n", style=self.palette["muted"])
+            self.push_screen(InfoModal(t("details_title"), align_text(body)))
 
-        self._update_table_title()
+    def action_commands(self):
+        if len(self.screen_stack) > 1:
+            return
+        self.push_screen(ChoiceModal(t("commands_title"), [
+            Choice("new", t("cmd_new"), t("cat_download"), "ctrl+n", "new download"),
+            Choice("download", t("cmd_download"), t("cat_download"), "enter", "download url"),
+            Choice("thumbnail", t("cmd_thumbnail"), t("cat_download"), keywords="thumbnail"),
+            Choice("history", t("cmd_history"), t("cat_downloads"), "ctrl+d", "download history"),
+            Choice("youtube", t("cmd_youtube"), t("cat_downloads"), keywords="youtube"),
+            Choice("instagram", t("cmd_instagram"), t("cat_downloads"), keywords="instagram"),
+            Choice("dailymotion", t("cmd_dailymotion"), t("cat_downloads"), keywords="dailymotion"),
+            Choice("clips", t("cmd_clips"), t("cat_downloads"), keywords="clips"),
+            Choice("thumbs", t("cmd_thumbs"), t("cat_downloads"), keywords="thumbnails"),
+            Choice("cookies", t("cmd_cookies"), t("cat_settings"), keywords="instagram session"),
+            Choice("settings", t("cmd_settings"), t("cat_settings"), keywords="save directory settings"),
+            Choice("theme", t("cmd_theme_light") if self.mode == "dark" else t("cmd_theme_dark"), t("cat_settings"), keywords="light theme dark theme"),
+            Choice("help", t("cmd_help"), t("cat_system"), keywords="help shortcuts"),
+            Choice("quit", t("cmd_quit"), t("cat_system"), "ctrl+c", "quit"),
+        ]), self._command)
 
-    # ══════════════════════════════════════════════════════════════════════════
-    #  ACTIONS (keybindings)
-    # ══════════════════════════════════════════════════════════════════════════
+    def _command(self, command):
+        actions = {"new": self.action_home, "download": self.action_download, "history": self.action_history,
+            "cookies": self.action_refresh_cookies, "settings": self.action_settings_action,
+            "theme": self.action_toggle_theme, "help": self.action_show_help, "quit": self.action_quit_app,
+            "thumbnail": self.action_thumbnail}
+        if command in actions:
+            actions[command]()
+        elif command in ("youtube", "instagram", "dailymotion", "clips", "thumbs"):
+            self.action_history(command)
 
-    def action_focus_search(self) -> None:
+    @on(Button.Pressed, "#command-button")
+    def commands_clicked(self):
+        self.action_commands()
+
+    @on(Button.Pressed, "#new-download")
+    def home_clicked(self):
+        self.action_home()
+
+    def action_home(self):
+        if len(self.screen_stack) > 1:
+            return
+        self.screen.remove_class("session")
+        self._fit()
+        self.action_focus_search()
+
+    def action_history(self, filter_platform="all"):
+        self.screen.add_class("session")
+        self._fit()
+        self._populate_table(filter_platform)
+        self.query_one("#downloads-table", DataTable).focus()
+
+    def action_focus_search(self):
         self.query_one("#url-input", Input).focus()
 
-    def action_download(self) -> None:
-        url_input = self.query_one("#url-input", Input)
-        url = url_input.value.strip()
-        if not url:
-            self._log("▲ enter a URL first (press / to focus)", "#e0af68")
-            url_input.focus()
+    def action_download(self):
+        self._start_download(self.query_one("#url-input", Input).value.strip())
+
+    def action_settings_action(self):
+        self.push_screen(ChoiceModal(t("settings_title"), [
+            Choice("save-dir", t("set_save_dir"), t("cat_settings"), keywords="save directory"),
+            Choice("details", t("set_details"), t("cat_settings"), keywords="settings"),
+        ]), self._settings_command)
+
+    def _settings_command(self, command):
+        if command == "save-dir":
+            self.push_screen(SaveDirModal(self.save_dir), self._apply_save_dir)
+        elif command == "details":
+            self.push_screen(InfoModal(t("settings_title"), Text.assemble((t("save_dir_title") + "\n", "bold"),
+                (self.save_dir + "\n\n", self.palette["muted"]),
+                (t("session_heading") + "\n", "bold"), self._session_label())))
+
+    def _apply_save_dir(self, path):
+        if not path:
             return
-        self._start_download(url)
+        try:
+            resolved = str(Path(path).expanduser())
+            downloader = self._get_downloader()
+            downloader.set_save_dir(resolved)
+            persist_save_path(resolved)
+            self.save_dir = downloader.save_dir
+            self._load_metadata()
+            self._populate_table()
+            self._refresh_chrome()
+            self._toast(t("save_dir_ok"), self.save_dir, "success")
+        except Exception as error:
+            self._toast(t("save_dir_fail"), str(error), "error")
 
-    def action_settings_action(self) -> None:
-        self._log(f"⚙ save dir: {self.save_dir}", "#bb9af7")
-        self._log("  edit .env SAVE_PATH or use --save-dir flag", "#565f89")
-
-    def action_refresh_cookies(self) -> None:
-        self.push_screen(CookieModal(), self._handle_cookie_result)
-
-    def action_switch_panel(self) -> None:
-        url_input = self.query_one("#url-input", Input)
-        table = self.query_one("#downloads-table", DataTable)
-        if url_input.has_focus:
-            table.focus()
+    def action_refresh_cookies(self):
+        if self._busy or self._cookie_busy or self._preview_busy:
+            self._toast(t("wait_title"), t("wait_session"), "warning")
         else:
-            url_input.focus()
+            self.push_screen(CookieModal(), self._handle_cookie_result)
 
-    def action_quit_app(self) -> None:
-        self.exit()
+    def action_toggle_theme(self):
+        self.mode = "light" if self.mode == "dark" else "dark"
+        self.theme = f"opencode-{self.mode}"
+        self._refresh_chrome()
+        self._fit()
 
-    def action_show_help(self) -> None:
-        log = self.query_one("#log-panel", RichLog)
-        log.write(Text(""))
-        log.write(Text("── Keybindings ──", style="bold #7aa2f7"))
-        log.write(Text("  /       focus URL input", style="#a9b1d6"))
-        log.write(Text("  d       download current URL", style="#a9b1d6"))
-        log.write(Text("  r       refresh IG cookies", style="#a9b1d6"))
-        log.write(Text("  s       settings info", style="#a9b1d6"))
-        log.write(Text("  tab     switch focus", style="#a9b1d6"))
-        log.write(Text("  enter   submit URL", style="#a9b1d6"))
-        log.write(Text("  q       quit", style="#a9b1d6"))
-        log.write(Text("─────────────────", style="#3b4261"))
+    def action_show_help(self):
+        self.push_screen(InfoModal(t("help_title"), align_text(t("help_body"))))
 
-    # ══════════════════════════════════════════════════════════════════════════
-    #  EVENTS
-    # ══════════════════════════════════════════════════════════════════════════
+    def action_quit_app(self):
+        if len(self.screen_stack) > 1:
+            return
+        if self._busy or self._cookie_busy or self._preview_busy:
+            self._toast(t("busy_title"), t("busy_quit"), "warning")
+        else:
+            self.exit()
+
+    def action_thumbnail(self):
+        url = self.query_one("#url-input", Input).value.strip()
+        if platform_for(url) != "youtube":
+            self._toast(t("thumb_url_title"), t("thumb_url"), "warning")
+            return
+        if self._busy or self._cookie_busy or self._preview_busy:
+            self._toast(t("busy_title"), t("busy_generic"), "warning")
+            return
+        self._busy = True
+        self._set_activity(t("thumbnail_progress"), "info")
+        self._do_thumbnail(url)
 
     @on(Input.Submitted, "#url-input")
-    def on_url_submitted(self, event: Input.Submitted) -> None:
-        url = event.value.strip()
-        if url:
-            self._start_download(url)
+    def on_url_submitted(self, event: Input.Submitted):
+        self._start_download(event.value.strip())
 
-    @on(Button.Pressed, ".nav-item")
-    def on_nav_pressed(self, event: Button.Pressed) -> None:
-        """Handle sidebar navigation."""
-        item_id = event.button.id.replace("nav-", "") if event.button.id else ""
-
-        # Update active state
-        for btn in self.query(".nav-item"):
-            btn.remove_class("-active")
-        event.button.add_class("-active")
-
-        if item_id == "settings":
-            self.action_settings_action()
+    def _start_download(self, url):
+        if self._busy or self._cookie_busy or self._preview_busy:
+            self._toast(t("busy_title"), t("busy_generic"), "warning")
             return
+        if not url:
+            self.action_focus_search()
+            self._toast(t("add_url_title"), t("add_url"))
+            return
+        platform = platform_for(url)
+        if not platform:
+            self._toast(t("bad_url_title"), t("bad_url"), "error")
+            return
+        self._pending_url, self._pending_platform = url, platform
+        self._preview_busy = True
+        self._preview = None
+        self._set_activity(t("reading", platform=t("platform_" + platform)), "info")
+        self._do_preview(url, platform)
 
-        self.current_filter = item_id
-        self._populate_table(item_id)
+    @work(thread=True, group="preview")
+    def _do_preview(self, url, platform):
+        try:
+            preview = fetch_preview(url, platform)
+            self.call_from_thread(self._finish_preview, preview, "")
+        except Exception as error:
+            self.call_from_thread(self._finish_preview, None, str(error))
 
-    # ══════════════════════════════════════════════════════════════════════════
-    #  DOWNLOAD LOGIC
-    # ══════════════════════════════════════════════════════════════════════════
-
-    def _start_download(self, url: str) -> None:
-        """Detect platform and prompt for format."""
-        platform = detect_platform(url)
-        if platform in {"instagram", "youtube", "dailymotion"}:
-            self._pending_url = url
-            self._pending_platform = platform
-            self.push_screen(FormatModal(), self._handle_format_result)
+    def _finish_preview(self, preview, error):
+        self._preview_busy = False
+        if preview:
+            self._preview = preview
+            self._set_activity(t("ready"))
         else:
-            self._log("✘ unsupported URL — Instagram, YouTube, or Dailymotion", "#f7768e")
+            self._preview = {
+                "title": self._pending_url,
+                "uploader": "",
+                "duration_label": "",
+                "platform": self._pending_platform,
+            }
+            self._set_activity(t("preview_unavailable"), "warning")
+            if error:
+                self._toast(t("preview_unavailable_title"), redact_sensitive(error), "warning")
+        self._fit()
+        self.push_screen(FormatModal(), self._handle_format_result)
 
-    def _handle_format_result(self, fmt: str) -> None:
-        if not fmt:
-            self._log("  cancelled", "#565f89")
+    def _handle_format_result(self, fmt):
+        if fmt:
+            self._busy = True
+            self._progress = {"ratio": None, "done": 0, "total": None, "speed": None, "eta": None}
+            title = display_text((self._preview or {}).get("title") or t("platform_" + self._pending_platform))
+            self._set_activity(t("connecting", platform=t("platform_" + self._pending_platform)), "info")
+            self._log(f"→ {title} · {format_label(fmt)}", "info")
+            self._do_download(self._pending_url, self._pending_platform, fmt)
+
+    def _progress_from_thread(self, data):
+        now = time.monotonic()
+        if data.get("status") == "downloading" and now - self._last_progress < .15:
             return
-        self._do_download(self._pending_url, self._pending_platform, fmt)
+        self._last_progress = now
+        self.call_from_thread(self._update_progress, data)
 
-    @work(thread=True)
-    def _do_download(self, url: str, platform: str, fmt: str) -> None:
-        """Run download in worker thread."""
-        self.call_from_thread(
-            self._log, f"⤓ downloading [{platform}] ({fmt})…", "#7dcfff"
-        )
+    def _update_progress(self, data):
+        status = data.get("status", "")
+        if status == "downloading":
+            done = data.get("downloaded_bytes") or 0
+            total = data.get("total_bytes") or data.get("total_bytes_estimate")
+            ratio = min(1.0, done / total) if total else None
+            self._progress = {
+                "ratio": ratio, "done": done, "total": total,
+                "speed": data.get("speed"), "eta": data.get("eta"),
+            }
+            parts = [f"{min(100, done / total * 100):.0f}%" if total else self._bytes(done)]
+            if data.get("speed"):
+                parts.append(self._bytes(data["speed"]) + t("speed_suffix"))
+            if data.get("eta") is not None:
+                parts.append(t("seconds_left", count=int(data["eta"])))
+            self._set_activity(t("downloading") + " · " + " · ".join(parts), "info")
+        elif status in ("finished", "processing"):
+            self._progress = {**self._progress, "ratio": 1.0}
+            self._set_activity(t("processing"), "info")
 
+    @work(thread=True, group="download")
+    def _do_download(self, url, platform, fmt):
         try:
             dl = self._get_downloader()
             if platform == "instagram":
-                result = dl.download_instagram(url, download_type=fmt)
+                method = dl.download_instagram
             elif platform == "dailymotion":
-                result = dl.download_dailymotion(url, download_type=fmt)
+                method = dl.download_dailymotion
             else:
-                result = dl.download_youtube(url, download_type=fmt)
+                method = dl.download_youtube
+            result = method(url, download_type=fmt)
+        except Exception as error:
+            result = {"status": "failed", "error": str(error)}
+        self.call_from_thread(self._finish_download, result, url)
 
-            if result and result.get("status") == "success":
-                filename = result.get("filename", "")
-                title = result.get("metadata", {}).get("title", "")
-                display = title or os.path.basename(filename)
-                if len(display) > 50:
-                    display = display[:47] + "…"
-                self.call_from_thread(
-                    self._log, f"✔ {display}", "#73daca"
-                )
-                self.call_from_thread(
-                    self._log, f"  → {filename}", "#565f89"
-                )
-                self.downloads_count += 1
-                self._load_metadata()
-                self.call_from_thread(self._populate_table, self.current_filter)
-                self.call_from_thread(self._clear_input)
-            else:
-                err = result.get("error", "unknown") if result else "unknown"
-                self.call_from_thread(
-                    self._log, f"✘ {err}", "#f7768e"
-                )
-        except Exception as e:
-            self.call_from_thread(
-                self._log, f"✘ error: {e}", "#f7768e"
-            )
+    @work(thread=True, group="download")
+    def _do_thumbnail(self, url):
+        try:
+            result = self._get_downloader().download_youtube_thumbnail(url)
+        except Exception as error:
+            result = {"status": "failed", "error": str(error)}
+        self.call_from_thread(self._finish_download, result, url)
 
-    # ══════════════════════════════════════════════════════════════════════════
-    #  COOKIE LOGIC
-    # ══════════════════════════════════════════════════════════════════════════
-
-    def _handle_cookie_result(self, method: str) -> None:
-        if not method:
-            return
-        if method == "auto":
-            self._do_cookie_auto()
+    def _finish_download(self, result, url):
+        self._busy = False
+        self._progress = {"ratio": None, "done": 0, "total": None, "speed": None, "eta": None}
+        if result and result.get("status") == "success":
+            filename = str(result.get("filename") or "")
+            title = display_text((result.get("metadata") or {}).get("title") or os.path.basename(filename), t("untitled"))
+            self._load_metadata()
+            self._populate_table()
+            self._log("✓ " + title, "success")
+            self._log("  → " + display_text(filename))
+            self._set_activity("✓ " + title, "success")
+            self._toast(t("download_complete"), title, "success")
+            field = self.query_one("#url-input", Input)
+            if field.value.strip() == url:
+                field.value = ""
+            self._preview = None
+            self._fit()
         else:
+            message = str(result.get("error", t("download_failed")) if result else t("download_failed"))
+            self._log("✗ " + message, "error")
+            self._set_activity(t("download_failed_status"), "error")
+            self._toast(t("download_failed"), message, "error")
+            self._render_progress()
+
+    def _handle_cookie_result(self, method):
+        if method == "auto":
+            if not self.username or not self.password:
+                self._toast(t("account_missing_title"), t("account_missing"), "warning")
+                return
+            self._cookie_busy = True
+            self._set_activity(t("session_refreshing"), "info")
+            self._do_cookie("auto")
+        elif method == "manual":
             self.push_screen(SessionIdModal(), self._handle_sessionid)
 
-    def _handle_sessionid(self, sid: str) -> None:
-        if not sid:
-            return
-        self._do_cookie_manual(sid)
+    def _handle_sessionid(self, sid):
+        if sid:
+            self._cookie_busy = True
+            self._set_activity(t("session_saving"), "info")
+            self._do_cookie("manual", sid)
 
-    @work(thread=True)
-    def _do_cookie_auto(self) -> None:
-        self.call_from_thread(self._log, "⟳ refreshing cookies (Private API)…", "#7dcfff")
+    @work(thread=True, group="authentication")
+    def _do_cookie(self, method, sid=""):
         try:
             dl = self._get_downloader()
-            dl.refresh_instagram_cookies()
-            self.call_from_thread(
-                self._log, "✔ cookies refreshed successfully", "#73daca"
-            )
-        except Exception as e:
-            self.call_from_thread(
-                self._log, f"✘ refresh failed: {e}", "#f7768e"
-            )
+            if method == "manual":
+                dl.refresh_instagram_cookies_manual(sid)
+            else:
+                dl.refresh_instagram_cookies()
+            self.call_from_thread(self._finish_cookie, "")
+        except Exception as error:
+            message = str(error).replace(sid, "[REDACTED]") if sid else str(error)
+            self.call_from_thread(self._finish_cookie, message)
 
-    @work(thread=True)
-    def _do_cookie_manual(self, sid: str) -> None:
-        self.call_from_thread(self._log, "⛓ saving sessionid…", "#7dcfff")
-        try:
-            dl = self._get_downloader()
-            dl.refresh_instagram_cookies_manual(sid)
-            self.call_from_thread(
-                self._log, "✔ sessionid saved", "#73daca"
-            )
-        except Exception as e:
-            self.call_from_thread(
-                self._log, f"✘ failed: {e}", "#f7768e"
-            )
+    def _finish_cookie(self, error):
+        self._cookie_busy = False
+        self._set_activity(t("session_failed") if error else t("session_saved"), "error" if error else "success")
+        self._toast(t("session_failed_title") if error else t("session_ok_title"), error or t("session_ok"), "error" if error else "success")
 
-    # ══════════════════════════════════════════════════════════════════════════
-    #  HELPERS
-    # ══════════════════════════════════════════════════════════════════════════
+    def _log(self, message, severity="muted"):
+        self.query_one("#log-panel", RichLog).write(Text(redact_sensitive(str(message)), style=self.palette.get(severity, severity)))
 
-    def _log(self, message: str, style: str = "#a9b1d6") -> None:
-        log = self.query_one("#log-panel", RichLog)
-        log.write(Text(message, style=style))
+    def _toast(self, title, message, severity="info"):
+        self.query_one(Toast).show_message(title, redact_sensitive(str(message)), severity)
+        if self.is_mounted:
+            self._fit()
 
-    def _clear_input(self) -> None:
-        self.query_one("#url-input", Input).value = ""
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  ENTRY POINT
-# ══════════════════════════════════════════════════════════════════════════════
 
 def run(argv=None):
-    """Entry point for the TUI application."""
-    parser = argparse.ArgumentParser(description="MEDIADHOB — Advanced Media Downloader TUI")
+    parser = argparse.ArgumentParser(description="MEDIADHOB — Media Downloader")
     parser.add_argument("--save-dir", help="directory to save downloaded media", default=None)
-    parser.add_argument("--classic", action="store_true", help="use classic Rich-based UI")
+    parser.add_argument("--theme", choices=("dark", "light"), default="dark", help="OpenCode color mode")
     args = parser.parse_args(argv)
-    classic_args = ["--save-dir", args.save_dir] if args.save_dir else []
-
-    if args.classic:
-        from mediadhob.main import main
-        main(classic_args)
-        return
-
     configure_runtime()
-
-    # Check terminal support
     import sys
     if sys.platform == "win32":
-        # Enable VT100 escape sequences on Windows
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        kernel32.SetConsoleMode(
-            kernel32.GetStdHandle(-11), 7  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
-        )
-
+        kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
     try:
-        app = MediadhobApp(save_dir=args.save_dir)
-        app.run()
-    except Exception as e:
-        print(f"\n[!] Textual TUI failed: {e}")
-        print("[*] Falling back to classic interface...\n")
-        from mediadhob.main import main
-        main(classic_args)
+        MediadhobApp(save_dir=args.save_dir, theme=args.theme).run()
+    except Exception as error:
+        print(f"\n[!] Textual TUI failed: {redact_sensitive(str(error))}")
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":

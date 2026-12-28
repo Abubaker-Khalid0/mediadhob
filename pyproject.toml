@@ -15,9 +15,9 @@ requires-python = ">=3.11"
 
 # ─── Runtime dependencies ─────────────────────────────────────────────────────
 dependencies = [
-    "yt-dlp[curl-cffi]>=2026.12.12",
+    "yt-dlp[default,curl-cffi]>=2026.12.12",
     "rich>=14.2.0",
-    "textual>=3.0.0",
+    "textual>=3.2.0",
     "instagrapi>=2.4.0",
     "requests>=2.32.5",
     "python-dotenv>=1.2.1",
@@ -29,7 +29,6 @@ dev = ["build>=1.2"]
 
 [project.scripts]
 mediadhob = "mediadhob.tui:run"
-mediadhob-classic = "mediadhob.main:main"
 
 # ─── Package discovery ────────────────────────────────────────────────────────
 [tool.setuptools]
@@ -41,4 +40,4 @@ include = ["mediadhob*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-mediadhob = ["*.tcss", "fonts/*.ttf", "fonts/*.otf", "fonts/*-OFL.txt"]
+mediadhob = ["*.tcss", "fonts/*.ttf", "fonts/*.otf", "fonts/*-OFL.txt", "design/*.json", "design/*.txt", "design/*.md"]

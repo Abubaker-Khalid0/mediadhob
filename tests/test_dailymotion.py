@@ -10,6 +10,7 @@ from mediadhob.dailymotion import (
     download,
     is_dailymotion_url,
 )
+from mediadhob.tui import platform_for
 
 
 class DailymotionUrlTests(unittest.TestCase):
@@ -48,6 +49,9 @@ class DailymotionUrlTests(unittest.TestCase):
         self.assertEqual(detect_platform("https://dai.ly/xalfjry"), "dailymotion")
         self.assertIsNone(detect_platform("https://example.com/video/xalfjry"))
         self.assertFalse(is_dailymotion_url("xalfjry"))
+        self.assertEqual(platform_for("https://www.dailymotion.com/video/xalfjry"), "dailymotion")
+        self.assertEqual(platform_for("https://dai.ly/xalfjry"), "dailymotion")
+        self.assertIsNone(platform_for("https://dailymotion.com.attacker.invalid/video/xalfjry"))
 
 
 class DailymotionDownloadTests(unittest.TestCase):
@@ -98,11 +102,11 @@ class DailymotionDownloadTests(unittest.TestCase):
                     "video+audio",
                 )
 
-        self.assertEqual(captured["url"], "https://www.dailymotion.com/video/xalfjry")
-        self.assertEqual(captured["options"]["impersonate"], "chrome")
-        self.assertFalse(captured["auto_init"])
-        self.assertEqual(result["id"], "xalfjry")
-        self.assertTrue(result["filename"].endswith("dailymotion_xalfjry.mp4"))
+            self.assertEqual(captured["url"], "https://www.dailymotion.com/video/xalfjry")
+            self.assertEqual(captured["options"]["impersonate"], "chrome")
+            self.assertFalse(captured["auto_init"])
+            self.assertEqual(result["id"], "xalfjry")
+            self.assertTrue(result["filename"].endswith("dailymotion_xalfjry.mp4"))
 
     def test_urlopen_rejects_foreign_hosts(self):
         ydl = DailymotionDL.__new__(DailymotionDL)

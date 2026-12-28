@@ -3,14 +3,20 @@
 import logging
 import os
 import re
+import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv, set_key
 
 
 def env_file() -> Path:
     """Use the launch directory, including when installed from a wheel."""
     return Path.cwd() / ".env"
+
+
+def persist_save_path(new_path: str) -> None:
+    """Remember SAVE_PATH in the launch directory's .env file."""
+    set_key(str(env_file()), "SAVE_PATH", new_path, quote_mode="always")
 
 
 def redact_sensitive(message: str) -> str:
@@ -33,8 +39,25 @@ class RedactingFormatter(logging.Formatter):
         return redact_sensitive(super().format(record))
 
 
+def configure_stdio() -> None:
+    """Keep Arabic titles readable in Windows consoles and redirected output."""
+    for stream in (sys.stdout, sys.stderr, sys.stdin):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+    if sys.platform == "win32":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetConsoleOutputCP(65001)
+        kernel32.SetConsoleCP(65001)
+
+
 def configure_runtime() -> None:
     """Read optional .env and configure logging when an application starts."""
+    configure_stdio()
     load_dotenv(env_file(), override=False)
     if not logging.getLogger().handlers:
         handler = logging.FileHandler("media_downloader.log", encoding="utf-8")
