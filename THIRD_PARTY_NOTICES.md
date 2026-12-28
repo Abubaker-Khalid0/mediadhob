@@ -17,3 +17,6 @@ the actual bundled font files.
 
 Python dependencies and FFmpeg are separate projects with their own licenses.
 FFmpeg is not bundled with this package.
+
+Dailymotion extraction uses yt-dlp and curl-cffi. Those projects retain their
+own licenses. MediaDhob is not affiliated with Dailymotion.
